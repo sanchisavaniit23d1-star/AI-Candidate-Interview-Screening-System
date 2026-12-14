@@ -1,177 +1,167 @@
-# AI-Based Interview Analysis using Audiovisual Emotion Recognition
+# AI-Based Interview Analysis using Audiovisual Emotion Recognition with Attention Fusion
 
-An interview video is analysed using **both the candidate's face and voice**. The system splits the video into 3.6-second windows and estimates emotion probabilities per window with a multimodal deep-learning model (audio branch + visual branch + attention-based fusion). The results are saved as a timeline in JSON, together with simple HR-oriented indicators derived from the probabilities.
+A web application that analyses an interview video using **both the candidate's face and voice**. The video is split into 3.6-second windows. For each window a pretrained multimodal deep-learning model estimates probabilities for eight emotions, and the results are shown as a timeline with simple HR-oriented indicators.
 
-**Project status: Working prototype (Project-1 stage).** The audiovisual inference pipeline processes uploaded videos, and the Streamlit UI displays model predictions and experimental HR proxy indicators. The prototype has not undergone labeled accuracy evaluation and is not a validated hiring or psychological assessment tool. See [Project status](#project-status).
+> **Experimental research prototype.** Emotion probabilities come from a model trained on *acted* speech (RAVDESS). They are not validated on real interviews, and the composure / stress / engagement scores are heuristics, not psychological measurements. Do not use this system for hiring decisions.
 
-Sarvajanik College of Engineering and Technology, Information Technology Department. Supervisor: Prof. Bhumika Patel.
-
----
+Sarvajanik College of Engineering and Technology, Department of Information Technology, Project-1 (BTIT16701). Supervisor: Prof. Bhumika Patel.
 
 ## Team
 
-| Enrollment | Name | Pair |
-|---|---|---|
-| ET23BTIT046 | Riddhi Senjaliya | B |
-| ET23BTIT048 | Sanchi Savani | A |
-| ET23BTIT057 | Utsav Davaria | B |
-| ET23BTIT068 | Kavya Bhalala | A |
-
-- **Pair A, ML & Data Engineering:** dataset, preprocessing, model, inference, audio features, visual features, fusion, emotion probabilities, timeline generation, HR scoring logic.
-- **Pair B, Full Stack & Integration:** frontend, API, upload workflow, backend integration, visualization, database, final user interface.
-
----
-
-## Project status
-
-| Component | Status |
+| Enrollment | Name |
 |---|---|
-| Load pretrained multimodal checkpoint (`strict=True`) | Implemented |
-| Audio loading and 10-coefficient MFCC extraction (22,050 Hz) | Implemented |
-| Face detection and visual preprocessing | Implemented |
-| Fused audiovisual emotion inference | Implemented |
-| Full-video processing in 3.6-second windows | Implemented in the current analyzer |
-| Streamlit UI with video upload, analysis, charts and caching | Implemented as a prototype |
-| Exploratory HR proxy indicators | Implemented; experimental and not validated |
-| Labeled accuracy evaluation on our own data | Not completed |
-| FastAPI backend and database | Planned |
----
+| ET23BTIT046 | Riddhi Senjaliya |
+| ET23BTIT048 | Sanchi Savani |
+| ET23BTIT057 | Utsav Davaria |
+| ET23BTIT068 | Kavya Bhalala |
+
+- **Pair A, ML & Data Engineering:** dataset, preprocessing, model, inference, audio and visual features, fusion, emotion probabilities, timeline generation, HR scoring logic.
+- **Pair B, Full Stack & Integration:** frontend, API, upload workflow, backend integration, visualization, database, user interface.
+
+## Features
+
+- Upload a video (`.mp4`, `.avi`, `.mov`, `.mkv`) and get an emotion timeline for the whole interview.
+- Background analysis with a progress bar; one job runs at a time.
+- Results stored in SQLite and reusable: re-uploading an identical file returns the saved analysis.
+- Dashboard: summary, per-window emotion table, composure / stress / engagement curves, mean emotion probabilities.
+- Warnings for silent or missing audio and for windows where few faces were detected.
+- Evaluation scripts for RAVDESS (accuracy, macro-F1, per-class metrics, confusion matrix).
 
 ## How it works
 
+```
 Interview video
-|-- Video: frames -> MTCNN face crop -> 224x224 RGB -> 15 frames per 3.6-second window
-|            -> EfficientFace -> visual features
-|-- Audio: waveform -> 22,050 Hz mono -> 10 MFCC coefficients
-|            -> Audio CNN -> audio features
-|-- Fusion: audio + visual features -> intermediate attention fusion
-|            -> 8 emotion probabilities per window
-|-- Output: timeline JSON + experimental HR proxy indicators
+ ├─ Video: frames → MTCNN face crop → 224×224 → 15 frames per 3.6 s window
+ │           → EfficientFace (spatial) → temporal Conv1D → visual features
+ └─ Audio: FFmpeg → 22,050 Hz waveform → 3.6 s window → 10 MFCC [10 × time]
+             → AudioCNNPool (Conv1D) → audio features
+Audio + visual features → intermediate attention fusion ("ia")
+  → 8 logits → softmax → probabilities → emotion per window
+  → HR-style indicators → JSON → SQLite → FastAPI → React dashboard
+```
+
 - **Emotions (8):** neutral, calm, happy, sad, angry, fearful, disgust, surprised.
-- **Model input:** audio `[batch, 10, time]`, video `[batch, 15, 3, 224, 224]` (in `predict_modality_test.py` the visual tensor is passed per sample as `[15, 3, 224, 224]`).
-- **Audio-only / visual-only results** in our script are produced by running the *fused* model with the other modality's input set to zeros. They are probes, not separately trained classifiers.
-- **Pretrained components (not trained by us):**
-  - `EfficientFace_Trained_on_AffectNet7.pth.tar`: pretrained facial-expression network that initializes the visual branch.
-  - `ia_1head_moddrop_2.pth`: pretrained multimodal checkpoint (intermediate attention, 1 head, modality dropout). *Source: https://github.com/anuj3509/Multimodal-Emotion-Recognition-System/blob/478769b40e32e94fa78292f6821f64b798d25613/pretrained_models/ia_1head_moddrop_2.pth*
+- **Model:** `MultiModalCNN` (intermediate attention fusion, 1 head, trained with modality dropout) from Chumachenko et al., ICPR 2022. **We did not train it.** We use the authors' pretrained checkpoint (`ia_1head_moddrop_2.pth`) and the EfficientFace weights pretrained on AffectNet7.
+- **Preprocessing note:** face crops are fed in BGR channel order (`FLIP_CHANNELS=1`, the default), which matches the base project's training preprocessing.
 
----
+## Tech stack
 
-## Installation
+Python 3.9, PyTorch, torchvision, librosa, OpenCV, facenet-pytorch (MTCNN), FFmpeg, NumPy, scikit-learn, FastAPI, SQLite, React, Vite, Recharts, Streamlit (comparison UI).
 
-The base code was tested with **Python 3.9 and PyTorch 1.9.0** (our environment also used Python 3.9).
+## Setup
+
+**Prerequisites:** Python 3.9, [FFmpeg](https://ffmpeg.org) on your PATH, Node.js 18+ (LTS).
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-pip install facenet-pytorch streamlit matplotlib soundfile
 ```
 
-`requirements.txt` currently pins `torch==1.9.0`, `torchvision==0.10.0`, `librosa==0.8.1`, plus `opencv-python` and `tqdm`. The extra packages above are used by our scripts but are not yet listed there. *To do: pin exact versions with `pip freeze` from the working environment.*
+**Model files (not stored in this repository).** Put these two files in the project root:
 
-FFmpeg is needed to extract the audio track from a video.
+| File | Where to get it |
+|---|---|
+| `ia_1head_moddrop_2.pth` | Pretrained models shared by the base project's authors (link in `docs/UPSTREAM_README.md`) |
+| `EfficientFace_Trained_on_AffectNet7.pth.tar` | EfficientFace repository, "Pre-trained models": <https://github.com/zengqunzhao/EfficientFace> |
 
-### Required files (not tracked in Git)
-Place these in the project folder:
-- `ia_1head_moddrop_2.pth`
-- `EfficientFace_Trained_on_AffectNet7.pth.tar`
-- a test video with an audio track (e.g. `test_sample_2.mp4`)
+Check the RAVDESS licence before using or redistributing these models.
 
----
+## Run the web application
 
-## Running the demo
+Use two terminals.
 
-**1. Create the face windows** (6 windows × 15 face crops from the first 21.6 s):
+**1. Backend** (project root, venv active):
 ```powershell
-python prepare_test_sample_2.py          # reads test_sample_2.mp4, writes timeline_faces_mtcnn/window_1..6
+uvicorn api:app --port 8000
 ```
+API docs: <http://127.0.0.1:8000/docs>
 
-**2. Extract the audio** (22,050 Hz, mono), for example:
+**2. Frontend:**
 ```powershell
-ffmpeg -i test_sample_2.mp4 -vn -ac 1 -ar 22050 test_audio/test_sample_2_audio.wav
+cd frontend
+npm install
+npm run dev
 ```
+Open <http://localhost:5173>, upload a video, and wait for the analysis. Analysis runs on the CPU and takes a few minutes per video.
 
-**3. Run the multimodal timeline**
-```powershell
-python predict_modality_test.py
-```
-Prints an audio diagnostic, then audio / visual / fused predictions per window, and saves `timeline_results.json`.
+Finished results are cached by file content. If you change preprocessing settings (for example `FLIP_CHANNELS`), delete old analyses from the page or delete the `data/` folder before re-running.
 
-**4. Run the UI prototype**
-```powershell
-streamlit run app.py
-```
-> The UI currently calls a **placeholder** predictor that generates random probabilities (`predict.py`) and ignores the uploaded video's content. It is a layout prototype until the model is connected.
+**Optional comparison UI:** `streamlit run app.py`
 
-### Important: the audio must not be silent
-One of our first test videos had an all-zero audio track. The audio diagnostic printed at the start of `predict_modality_test.py` (min / max / std) makes this visible. Audio-branch outputs on silent audio are not meaningful.
+### API
 
----
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/videos` | Upload a video, returns a job id |
+| GET | `/api/jobs` | Recent jobs |
+| GET | `/api/jobs/{id}` | Status and progress |
+| GET | `/api/results/{id}` | Timeline, summary and warnings |
+| DELETE | `/api/jobs/{id}` | Delete a finished job |
+| GET | `/api/health` | Health check |
 
-## Example output (real, from `predict_modality_test.py`)
+Result fields per window: `window`, `start_time`, `end_time`, `fusion.emotion`, `fusion.probabilities`, `hr_scores`, `faces_detected`.
 
-| Window | Time (s) | Audio probe | Visual probe | Fused |
-|---|---|---|---|---|
-| 1 | 0.0–3.6 | surprised 99.95% | angry 84.39% | surprised 63.58% |
-| 2 | 3.6–7.2 | surprised 99.95% | angry 63.89% | surprised 99.13% |
-| 3 | 7.2–10.8 | surprised 94.80% | angry 66.06% | surprised 36.31% |
-| 4 | 10.8–14.4 | surprised 61.75% | angry 39.61% | surprised 94.93% |
-| 5 | 14.4–18.0 | surprised 50.06% | angry 75.36% | happy 81.75% |
-| 6 | 18.0–21.6 | happy 80.03% | angry 78.54% | happy 97.23% |
+## HR-oriented indicators
 
-- Percentages are **softmax probabilities for that window, not accuracy**.
-- The modalities can disagree (window 6). A higher fused probability does not mean the fused result is more correct.
-- One test video; no accuracy evaluation has been done on our own data.
+Computed from the fused emotion probabilities (`hr_scoring.py`):
 
-### `timeline_results.json` (per window)
-`window`, `start`, `end`, `audio_emotion`, `visual_emotion`, `multimodal_emotion`, `audio_probabilities`, `visual_probabilities`, `multimodal_probabilities`, `hr_scores`.
-
-### HR-style indicators
-Computed from the **fused** probabilities (`hr_scoring.py`):
 - Composure = calm + happy + neutral
 - Stress = angry + fearful + sad + disgust
 - Engagement = happy + surprised + neutral
 
-These are **project-defined heuristics, not validated psychological measurements**. An emotion classifier cannot measure a person's stress level.
+These are project-defined heuristics. An emotion classifier cannot measure a person's psychological stress.
 
----
+## Evaluation
 
-## Repository layout (current)
+```powershell
+# Pipeline used by the web app (edit DATASET_DIR in the script to choose an actor)
+python evaluate_ravdess.py
 
-```
-app.py                       Streamlit UI prototype (placeholder predictor)
-predict.py                   Placeholder timeline generator (random probabilities)
-hr_scoring.py                HR-style indicator formulas
-dashboard.py                 Matplotlib plot of timeline.json
-predict_modality_test.py     Main demo: real multimodal timeline → timeline_results.json
-prepare_test_sample_2.py     Video → MTCNN face windows
-models/                      MultiModalCNN, EfficientFace, attention (from base project)
-datasets/, dataset.py, main.py, train.py, validation.py, opts.py, transforms.py, utils.py
-                             Training/evaluation code from the base project (not used for inference)
-ravdess_preprocessing/       Dataset preprocessing scripts from the base project
+# Preprocessing variants: fused model, audio probe, visual probe; RGB vs BGR
+python evaluate_ravdess_variants.py "E:\path\to\RAVDESS" 01 03 04
 ```
 
----
+The RAVDESS videos (`Video_Speech_Actor_XX`) are available from <https://zenodo.org/record/1188976>.
+
+**Pilot results** (60 audio-video clips per actor, BGR / RGB for the fused model):
+
+| Actor | Fused BGR | Fused RGB | Audio probe | Visual probe (BGR / RGB) |
+|---|---|---|---|---|
+| 01 | 100% | 100% | 98.3% | 100% / 98.3% |
+| 03 | 100% | 100% | 98.3% | 100% / 100% |
+| 04 | 100% | 98.3% | 96.7% | 100% / 93.3% |
+
+**How to read these numbers.** According to the base project, the shared pretrained models were trained on actors other than 5, 10, 16 and 19 (test: 5, 10, 16, 19; validation: 11, 13, 18, 22). Actors 01, 03 and 04 therefore appear to be **training actors**, so these results show that our pipeline reproduces the model's behaviour on data it has seen. They are **not** a measure of generalisation. *Results on the held-out actors 05, 10, 16 and 19 are still to be added here.* The "audio probe" and "visual probe" are the fused model run with the other input set to zeros, not separate classifiers. No accuracy has been measured on real interview recordings.
 
 ## Limitations
 
-- The pretrained model is associated with RAVDESS, an acted-emotion dataset; generalization to real interviews has not been established.
-- Two sample videos have been processed by the current pipeline, but neither provides a labeled evaluation of model accuracy.
-- In the separate six-window modality-probe experiment, the visual probe predicted *angry* in all six windows. These are zero-input probes of the fused model, not independently trained modality-specific classifiers.
-- The analyzer uses non-overlapping 3.6-second windows and replaces missing face detections with black frames.
-- Softmax probabilities indicate the model's output distribution; they are not accuracy measurements.
-- Composure, stress-associated emotion, and engagement scores are project-defined probability-based proxies, not validated psychological measurements or measures of candidate suitability.
-- Robustness to missing or noisy modalities has not been independently evaluated in this project.
+- The model was trained on acted emotion data; behaviour on real interviews is unverified and unlabeled real videos cannot be scored.
+- Held-out-actor evaluation is not finished (see above).
+- Fixed, non-overlapping 3.6-second windows; changes shorter than that are averaged out.
+- Face detection can fail (occlusion, side views); affected windows are flagged but still analysed.
+- Heuristic HR indicators; emotion categories are not psychological states.
+- Robustness to missing or noisy modalities comes from the base model's modality-dropout training and has not been tested by us.
 
----
+## Repository structure
 
-## Planned work
-Full-length video processing; automatic upload → processing → results pipeline (FastAPI); database; dashboard; evaluation on labeled clips and real interview recordings; ablation of audio / visual / fused results.
+```
+api.py                       FastAPI backend (jobs, SQLite, results)
+interview_analyzer.py        Video → windows → model → timeline JSON
+hr_scoring.py                HR-style indicator formulas
+frontend/                    React + Vite dashboard
+app.py                       Streamlit comparison UI
+evaluate_ravdess.py          Evaluation through the app pipeline
+evaluate_ravdess_variants.py Preprocessing-variant evaluation
+predict_modality_test.py     Early console demo (audio / visual / fused per window)
+prepare_test_sample_2.py     Prepares face windows for the console demo
+model_diagnostic.py, test_checkpoint_load.py, test_face_detection.py   Integrity checks
+models/                      MultiModalCNN, EfficientFace, attention (base project)
+main.py, train.py, ...       Training code from the base project (not used for inference)
+```
 
----
+## Credits and licences
 
-## Credits and licence
+This project adapts the public implementation of **"Self-attention fusion for audiovisual emotion recognition with incomplete data"** (K. Chumachenko, A. Iosifidis, M. Gabbouj, ICPR 2022): <https://github.com/katerynaCh/multimodal-emotion-recognition> (MIT licence, see `LICENSE-UPSTREAM`; the original README is in `docs/UPSTREAM_README.md`).
 
-This project adapts the public implementation of **"Self-attention fusion for audiovisual emotion recognition with incomplete data"** (K. Chumachenko, A. Iosifidis, M. Gabbouj, ICPR 2022), repository: <https://github.com/katerynaCh/multimodal-emotion-recognition> (MIT licence, see `LICENSE`). The original README is kept in `docs/UPSTREAM_README.md`.
-
-Also used: EfficientFace (Zhao et al.), facenet-pytorch (MTCNN), PyTorch, librosa, OpenCV, Streamlit. Datasets/checkpoints have their own licences; the upstream README asks users to check the RAVDESS licence before using the shared models.
+Also used: EfficientFace (Zhao et al., AAAI 2021), RAVDESS (Livingstone & Russo, PLoS ONE 2018), AffectNet, facenet-pytorch (MTCNN), PyTorch, librosa, OpenCV, FastAPI, React. Datasets and pretrained models have their own licences.
